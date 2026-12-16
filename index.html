@@ -214,7 +214,7 @@ function calcular(c) {
   c.personas.forEach(p => {
     let e = 0;
     if (c.modo === "uno") {
-      if (serv.tipo === "pct") e = sub[p] * 0.10;
+      if (serv.tipo === "pct") e = sub[p] * (Number(serv.pct) || 10) / 100;
       else if (serv.tipo === "fijo") e = (Number(serv.monto) || 0) / c.personas.length;
     }
     extra[p] = e;
@@ -223,11 +223,11 @@ function calcular(c) {
   const total = {};
   c.personas.forEach(p => (total[p] = r2(sub[p] + extra[p])));
   let extraSinAsignar = 0;
-  if (c.modo === "uno" && serv.tipo === "pct") extraSinAsignar = sinAsignar * 0.10;
+  if (c.modo === "uno" && serv.tipo === "pct") extraSinAsignar = sinAsignar * (Number(serv.pct) || 10) / 100;
   return {
     sub, extra, total, sinAsignar: r2(sinAsignar), itemsSinAsignar,
     totalItems: r2(totalItems),
-    totalCuenta: r2(totalItems + (c.modo === "uno" ? (serv.tipo === "pct" ? totalItems * 0.10 : serv.tipo === "fijo" ? Number(serv.monto) || 0 : 0) : 0)),
+    totalCuenta: r2(totalItems + (c.modo === "uno" ? (serv.tipo === "pct" ? totalItems * (Number(serv.pct) || 10) / 100 : serv.tipo === "fijo" ? Number(serv.monto) || 0 : 0) : 0)),
     extraSinAsignar: r2(extraSinAsignar),
   };
 }
@@ -367,7 +367,7 @@ let borrador = null;
 function nuevoBorrador() {
   return {
     lugar: "", yo: ls("cc_minombre") || "", personas: [], modo: "uno", pagador: "", cobro: "",
-    servicio: { tipo: "nada", monto: "" }, items: [], totalBoleta: null, leyendo: false, progreso: 0,
+    servicio: { tipo: "nada", monto: "", pct: 10 }, items: [], totalBoleta: null, leyendo: false, progreso: 0,
   };
 }
 
@@ -439,16 +439,20 @@ function pintarNueva() {
     ${b.modo === "uno" ? `
       <h2>¿Quién pagó?</h2>
       <div class="chips" id="pagadores">${todos.map(p => `<span class="chip ${p === b.pagador ? "on" : ""}" data-p="${esc(p)}">${esc(p)}</span>`).join("") || `<span class="note">Primero agrega los nombres.</span>`}</div>
-      <input class="f" id="cobro" style="margin-top:10px" inputmode="tel" placeholder="Yape o Plin para cobrar (opcional)" value="${esc(b.cobro)}">
+      <h2>¿A qué número le yapean o plinean?</h2>
+      <input class="f" id="cobro" inputmode="tel" placeholder="Ej. 987 654 321 (opcional)" value="${esc(b.cobro)}">
+      <div class="note" style="margin-top:6px">Tus amigos podrán copiarlo con un toque.</div>
       <h2>Servicio o propina</h2>
       <div class="seg" id="serv">
         <button data-t="nada" class="${b.servicio.tipo === "nada" ? "on" : ""}">Nada</button>
-        <button data-t="pct" class="${b.servicio.tipo === "pct" ? "on" : ""}">10%</button>
+        <button data-t="pct" class="${b.servicio.tipo === "pct" ? "on" : ""}">Porcentaje</button>
         <button data-t="fijo" class="${b.servicio.tipo === "fijo" ? "on" : ""}">Monto fijo</button>
       </div>
       ${b.servicio.tipo === "fijo" ? `<input class="f mono" id="monto" style="margin-top:8px" inputmode="decimal" placeholder="S/ 10.00" value="${esc(b.servicio.monto)}">
         <div class="note" style="margin-top:6px">Se divide en partes iguales entre todos.</div>` : ""}
-      ${b.servicio.tipo === "pct" ? `<div class="note" style="margin-top:6px">A cada uno le toca el 10% de lo que consumió.</div>` : ""}
+      ${b.servicio.tipo === "pct" ? `<div class="chips" id="pcts" style="margin-top:10px">${[5, 10, 12, 15].map(v => `<span class="chip ${Number(b.servicio.pct) === v ? "on" : ""}" data-pct="${v}">${v}%</span>`).join("")}
+          <input class="f mono" id="pctOtro" inputmode="decimal" placeholder="Otro %" style="width:110px;padding:8px 14px;border-radius:999px" value="${[5, 10, 12, 15].includes(Number(b.servicio.pct)) ? "" : esc(b.servicio.pct)}"></div>
+        <div class="note" style="margin-top:6px">A cada uno le toca el ${esc(b.servicio.pct || 10)}% de lo que consumió.</div>` : ""}
     ` : ""}
     </div><div class="side">
 
@@ -478,7 +482,6 @@ function pintarNueva() {
     if ($("#monto")) b.servicio.monto = $("#monto").value;
   };
   ["#lugar", "#yo", "#cobro", "#monto"].forEach(s => { const el = $(s); if (el) el.oninput = leer; });
-  $("#yo").onchange = () => { leer(); pintarNueva(); };
   const addP = () => {
     leer();
     const v = $("#otro").value.trim();
@@ -494,6 +497,9 @@ function pintarNueva() {
   app.querySelectorAll(".opt").forEach(el => (el.onclick = () => { leer(); b.modo = el.dataset.modo; pintarNueva(); }));
   app.querySelectorAll("#pagadores .chip").forEach(el => (el.onclick = () => { leer(); b.pagador = el.dataset.p; pintarNueva(); }));
   app.querySelectorAll("#serv button").forEach(el => (el.onclick = () => { leer(); b.servicio.tipo = el.dataset.t; pintarNueva(); }));
+  app.querySelectorAll("#pcts .chip[data-pct]").forEach(el => (el.onclick = () => { leer(); b.servicio.pct = +el.dataset.pct; pintarNueva(); }));
+  const po = $("#pctOtro");
+  if (po) po.onchange = () => { const v = parseFloat(po.value.replace(",", ".")); if (v > 0 && v <= 100) { b.servicio.pct = v; pintarNueva(); } };
   app.querySelectorAll("#items .item").forEach(row => {
     const i = +row.dataset.i;
     row.querySelectorAll("input").forEach(inp => (inp.oninput = () => {
@@ -556,7 +562,7 @@ function pintarNueva() {
     const cuenta = {
       lugar: b.lugar.trim() || "Cuenta", fecha: new Date().toISOString(), personas, modo: b.modo,
       pagador: b.modo === "uno" ? b.pagador : "", cobro: b.modo === "uno" ? b.cobro.trim() : "",
-      servicio: b.modo === "uno" ? { tipo: b.servicio.tipo, monto } : { tipo: "nada", monto: 0 },
+      servicio: b.modo === "uno" ? { tipo: b.servicio.tipo, monto, pct: Number(b.servicio.pct) || 10 } : { tipo: "nada", monto: 0 },
       items, asig: {}, pagados: {}, creadaPor: yo,
     };
     const btn = $("#crear");
@@ -635,7 +641,7 @@ function pintarCuenta() {
 
   // --- cuánto me toca ---
   const miMonto = k.total[yo] || 0;
-  const extraTxt = c.modo === "uno" && c.servicio.tipo === "pct" ? "Incluye 10% de servicio" :
+  const extraTxt = c.modo === "uno" && c.servicio.tipo === "pct" ? `Incluye ${Number(c.servicio.pct) || 10}% de servicio` :
     c.modo === "uno" && c.servicio.tipo === "fijo" ? `Incluye ${soles(k.extra[yo])} de propina` : "";
   let monto = `<div class="big">`;
   if (c.modo === "sep") {
@@ -769,7 +775,7 @@ function textoResumen(c, k) {
   });
   if (c.modo === "uno") {
     t += `\nYapéenle o plinéenle a ${c.pagador}${c.cobro ? `: ${c.cobro}` : ""}`;
-    if (c.servicio.tipo === "pct") t += `\n(incluye 10% de servicio)`;
+    if (c.servicio.tipo === "pct") t += `\n(incluye ${Number(c.servicio.pct) || 10}% de servicio)`;
     if (c.servicio.tipo === "fijo") t += `\n(incluye ${soles(c.servicio.monto / c.personas.length)} de propina c/u)`;
   } else t += `\nCada uno paga lo suyo en caja.`;
   if (k.sinAsignar > 0) t += `\n\n⚠️ Falta marcar: ${k.itemsSinAsignar.map(i => i.nombre).join(", ")}`;
