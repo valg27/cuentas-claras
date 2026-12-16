@@ -302,27 +302,62 @@ async function prepararImagen(file) {
   URL.revokeObjectURL(url);
   return cv;
 }
-const NO_ES_PRODUCTO = /(sub\s*-?\s*total|total|igv|i\.g\.v|op\.?\s*grav|gravad|exonerad|inafect|vuelto|efectivo|tarjeta|visa|master|yape|plin|ruc|boleta|factura|fecha|hora|cajer|mesa|mozo|recibid|cambio|descuento|redondeo|servicio|propina|son:|dni|cliente|direcci|telef|cant\.|p\.\s*unit|importe|ticket)/i;
+const NO_ES_PRODUCTO = /(sub\s*-?\s*total|total|igv|i\.g\.v|op\.?\s*grav|gravad|exonerad|inafect|vuelto|efectivo|tarjeta|visa|master|yape|plin|ruc|boleta|factura|fecha|hora|caja|cajer|mesa|mozo|recibid|cambio|descuento|redondeo|servicio|propina|son:|dni|cliente|direcci|telef|cant\.|p\.\s*unit|importe|ticket|producto|\bref\b|social|caja)/i;
+// lee un precio aunque el lector se coma el punto: "85.90", "8590", "29 90", "17,90"
+function leerPrecio(cola) {
+  const t = cola.replace(/[oO]/g, "0").replace(/[lI|]/g, "1").replace(/[^\d.,\s]/g, " ").trim();
+  let m = t.match(/(\d{1,4})\s*[.,]\s*(\d{2})(?!\d)/);
+  if (m) return { precio: parseFloat(m[1] + "." + m[2]), seguro: true };
+  m = t.match(/(\d{1,4})\s+(\d{2})(?!\d)/);
+  if (m) return { precio: parseFloat(m[1] + "." + m[2]), seguro: false };
+  m = t.match(/(\d{3,6})/);
+  if (m) { const d = m[1]; return { precio: parseFloat(d.slice(0, -2) + "." + d.slice(-2)), seguro: false }; }
+  return null;
+}
+function limpiarNombre(n) {
+  return n.replace(/[|]/g, " ").replace(/\s+/g, " ")
+    .replace(/^[^\wáéíóúñÁÉÍÓÚÑ]+|[^\wáéíóúñÁÉÍÓÚÑ)]+$/g, "").trim();
+}
 function leerLineas(lineas) {
   const items = [];
-  let totalBoleta = null;
+  let totalBoleta = null, esperandoTotal = false;
   for (const ln of lineas) {
     const t = (ln.text || "").replace(/\s+/g, " ").trim();
-    const m = t.match(/^(.*?)[\s:]*(?:s\/\.?|s\/)?\s*(\d{1,5}[.,]\d{2})\s*$/i);
-    if (!m) continue;
-    const precio = parseFloat(m[2].replace(",", "."));
-    let nombre = m[1]
-      .replace(/(?:s\/\.?)?\s*\d{1,5}[.,]\d{2}\s*$/i, "")
-      .replace(/\s+[xX*]\s*$/, "")
-      .replace(/^[^\wáéíóúñÁÉÍÓÚÑ]+|[^\wáéíóúñÁÉÍÓÚÑ)]+$/g, "")
-      .trim();
-    if (NO_ES_PRODUCTO.test(nombre)) {
-      if (/total/i.test(nombre) && !/sub/i.test(nombre)) totalBoleta = precio;
+    if (!t) continue;
+    if (/\btotal\b/i.test(t) && !/sub\s*-?\s*total|producto|cant/i.test(t)) {
+      const p = leerPrecio(t.replace(/^.*total\s*:?/i, "").replace(/^\s*[5s]\s*\/\s*[.,]?/i, ""));
+      if (p) totalBoleta = p.precio; else esperandoTotal = true;
       continue;
     }
-    if (nombre.length < 2 || !(precio > 0)) continue;
-    const raro = /[^\wáéíóúñü\s.,()\-\/&+'%°]/i.test(nombre) || nombre.length < 4;
-    items.push({ id: nid(6), nombre, precio: r2(precio), revisar: (ln.confidence ?? 100) < 72 || raro });
+    if (esperandoTotal) {
+      const p = leerPrecio(t.replace(/^\s*[5s]\s*\/\s*[.,]?/i, ""));
+      if (p) { totalBoleta = p.precio; esperandoTotal = false; continue; }
+    }
+    // formato con cantidad: "TORRE PIQUEOS (1) 85.90"
+    let nombre, cola, cant = 1;
+    let m = t.match(/^(.*?[a-záéíóúñ].*?)\s*[(\[{]?\s*(\d{1,2})\s*[)\]}]\s*(.*)$/i);
+    if (m) { nombre = m[1]; cant = +m[2]; cola = m[3]; }
+    else {
+      m = t.match(/^(.*?[a-záéíóúñ][^\d]*?)\s+((?:s\/\.?\s*)?[\d][\d.,\s]*\d.*)$/i);
+      if (!m) continue;
+      nombre = m[1]; cola = m[2];
+    }
+    if (/[:;]/.test(nombre)) continue;
+    nombre = limpiarNombre(nombre);
+    if (NO_ES_PRODUCTO.test(nombre) || nombre.replace(/[^a-záéíóúñ]/gi, "").length < 3) continue;
+    const p = leerPrecio(cola);
+    if (!p || !(p.precio > 0)) {
+      // se ve el producto pero no el precio: lo dejamos para que lo completes
+      if (m && cola.length < 12) items.push({ id: nid(6), nombre, precio: "", revisar: true });
+      continue;
+    }
+    const raro = /[^\wáéíóúñü\s.,()\-\/&+'%°]/i.test(nombre);
+    items.push({ id: nid(6), nombre: cant > 1 ? `${nombre} x${cant}` : nombre, precio: r2(p.precio),
+      revisar: !p.seguro || (ln.confidence ?? 100) < 75 || raro });
+  }
+  if (totalBoleta != null) {
+    const suma = items.reduce((s, i) => s + (Number(i.precio) || 0), 0);
+    if (totalBoleta > suma * 3 && String(totalBoleta).startsWith("5")) totalBoleta = parseFloat(String(totalBoleta).slice(1));
   }
   return { items, totalBoleta };
 }
